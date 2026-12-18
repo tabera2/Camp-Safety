@@ -17,11 +17,12 @@ test("preflight, unsupported methods and invalid assessments", async () => {
 
 test("recovers from overload and joins text parts", async t => {
   let calls = 0;
-  t.mock.method(globalThis, "fetch", async () => ++calls === 1
+  const mock = t.mock.method(globalThis, "fetch", async () => ++calls === 1
     ? new Response(null, {status: 503})
     : Response.json({candidates: [{content: {parts: [{text: "Review "}, {text: "routes"}]}}]}));
   assert.deepEqual(await (await request()).json(), {recommendations: "Review routes"});
   assert.equal(calls, 2);
+  assert.match(mock.mock.calls[1].arguments[0], /gemini-3.1-flash-lite/);
 });
 
 for (const status of [503, 403, 200]) {

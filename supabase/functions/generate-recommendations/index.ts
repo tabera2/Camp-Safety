@@ -50,21 +50,22 @@ Keep the recommendations concise and easy for a camp administrator
 to understand.
 `;
 
-  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+  const models = ["gemini-3.8-flash", "gemini-3.1-flash-lite"];
   const body = JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] });
 
   // Retry transient failures once. Leave permanent errors to the app's standard guidance.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (const [attempt, model] of models.entries()) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     if (attempt) await new Promise(resolve => setTimeout(resolve, 750 + Math.random() * 500));
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(attempt ? 15000 : 10000),
       });
       if (!response.ok) {
-        console.warn("Gemini HTTP status", response.status);
+        console.warn("Gemini HTTP status", model, response.status);
         await response.body?.cancel();
         if ([500, 502, 503, 504].includes(response.status)) continue;
         break;

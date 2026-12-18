@@ -1,40 +1,32 @@
 const corsHeaders = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-    };
-    
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 Deno.serve(async (req) => {
-  // Handle the browser's CORS preflight request
-  if (req.method === "OPTIONS") {
-    return new Response("ok", {
-      headers: corsHeaders,
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") {
+    return Response.json({ error: "Use POST with a JSON assessment" }, {
+      status: 405, headers: { ...corsHeaders, Allow: "POST, OPTIONS" },
     });
   }
 
-  try {
-    const { score, gaps } = await req.json();
-    
+  const { score, gaps } = (await req.json().catch(() => null)) ?? {};
+  if (!Number.isFinite(score) || score < 0 || score > 100 ||
+      !Array.isArray(gaps) || !gaps.length ||
+      gaps.some(gap => typeof gap?.title !== "string" || !gap.title.trim())) {
+    return Response.json({ error: "Expected a score and identified gaps" },
+      { status: 400, headers: corsHeaders });
+  }
 
-    if (!Array.isArray(gaps)) {
-      return new Response(
-        JSON.stringify({ error: "Invalid gaps data" }),
-        {
-          status: 400,
-          headers: { 
-            ...corsHeaders,
-            "Content-Type": "application/json" },
-        }
-      );
-    }
+  const apiKey = Deno.env.get("GEMINI_API_KEY");
+  if (!apiKey) {
+    console.error("Missing Gemini configuration");
+    return Response.json({ error: "Service unavailable" }, { status: 503, headers: corsHeaders });
+  }
 
-    const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
-
-    if (!geminiApiKey) {
-      throw new Error("GEMINI_API_KEY is not configured");
-    }
-
-    const prompt = `
+  const prompt = `
 You are assisting with a prototype summer-camp safety assessment.
 
 The application's deterministic rules have already calculated
@@ -58,71 +50,39 @@ Keep the recommendations concise and easy for a camp administrator
 to understand.
 `;
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiApiKey}`,
-      {
+  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+  const body = JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] });
+
+  // Retry transient failures once. Leave permanent errors to the app's standard guidance.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 750 + Math.random() * 500));
+    try {
+      const response = await fetch(endpoint, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: prompt,
-                },
-              ],
-            },
-          ],
-        }),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body,
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) {
+        console.warn("Gemini HTTP status", response.status);
+        await response.body?.cancel();
+        if ([500, 502, 503, 504].includes(response.status)) continue;
+        break;
       }
-    );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Gemini error:", errorText);
-
-      return new Response(
-        JSON.stringify({
-          error: "Unable to generate recommendations",
-          details: errorText,
-        }),
-        {
-          status: 500,
-          headers: { 
-            ...corsHeaders,
-            "Content-Type": "application/json" },
-        }
-      );
+      const data = await response.json();
+      const recommendations = data.candidates?.[0]?.content?.parts
+        ?.filter((part: { thought?: boolean }) => !part.thought)
+        .map((part: { text?: string }) => part.text)
+        .join("").trim();
+      if (recommendations) return Response.json({ recommendations }, { headers: corsHeaders });
+      console.warn("Gemini returned no recommendation text");
+      break;
+    } catch (error) {
+      console.warn("Gemini request failed", error instanceof Error ? error.name : "Unknown error");
     }
-
-    const data = await response.json();
-
-    const recommendations =
-      data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    return new Response(
-      JSON.stringify({ recommendations }),
-      {
-        headers: { 
-          ...corsHeaders,
-          "Content-Type": "application/json" },
-      }
-    );
-  } catch (error) {
-    console.error(error);
-
-    return new Response(
-      JSON.stringify({
-        error: "Unable to generate recommendations",
-      }),
-      {
-        status: 500,
-        headers: { 
-          ...corsHeaders,
-          "Content-Type": "application/json" },
-      }
-    );
   }
+
+  return Response.json({ error: "Unable to generate recommendations" },
+    { status: 503, headers: corsHeaders });
 });

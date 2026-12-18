@@ -20,5 +20,5 @@ export async function getRecommendations(
     return null;
   }
 
-  return data.recommendations;
+  return data?.recommendations?.trim() || null;
 }

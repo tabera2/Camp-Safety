@@ -15,6 +15,15 @@ import { AlertTriangle, CheckCircle2, Sparkles } from "lucide-react";
 
 
 
+const standardActions: Record<number, string> = {
+  1: "Assign a lead to draft a written emergency action plan and share it with staff.",
+  2: "Check the last review date, review the plan with staff and record any changes.",
+  3: "Ask the site lead to verify evacuation routes and mark them on a map for staff.",
+  4: "Schedule a walkthrough of emergency roles and procedures with all staff.",
+  5: "Schedule a practice drill and set aside time to discuss what needs improvement.",
+  6: "Log the date, participants, observations and follow-up tasks for each drill.",
+};
+
 interface ResultProps {
   result: RiskResult;
   onRestart: () => void;
@@ -168,15 +177,21 @@ function Results({ result, onRestart }: ResultProps){
         <AlertTriangle />
 
         <AlertTitle>
-         Recommendations unavailable
+         Standard recommendations
         </AlertTitle>
 
         <AlertDescription>
         <div className="space-y-3">
         <p>
-          We couldn't generate recommendations right now.
-          Your assessment results are still available.
+          AI recommendations are unavailable right now. These steps match your assessment.
         </p>
+        <ul className="space-y-2">
+          {result.gaps.map(gap => (
+            <li key={gap.questionId}>
+              <strong>{gap.title}</strong> — {standardActions[gap.questionId]}
+            </li>
+          ))}
+        </ul>
 
         <Button
           type="button"
@@ -185,7 +200,7 @@ function Results({ result, onRestart }: ResultProps){
           onClick={loadRecommendations}
           disabled={isLoading}
         >
-          Try Again
+          Retry AI recommendations
         </Button>
         </div>
         </AlertDescription>
